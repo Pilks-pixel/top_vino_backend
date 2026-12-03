@@ -1,5 +1,6 @@
 import * as dotenv from "dotenv";
 import { Validator } from "@seriousme/openapi-schema-validator";
+import type { OpenApiDocument } from "../../src/openapi.ts";
 dotenv.config({ path: ".env.test" });
 
 const request = (await import("supertest")).default;
@@ -101,6 +102,46 @@ describe("OpenAPI document", () => {
         version: "1.0.0",
       },
     });
+  });
+
+  it("tags browser and crawler routes as Pages", async () => {
+    const response = await request(app).get("/openapi.json");
+
+    for (const path of ["/", "/docs", "/robots.txt"]) {
+      expect(response.body.paths[path].get.tags).toEqual(["Pages"]);
+    }
+  });
+
+  it("reserves Pages for operations with non-JSON success content", async () => {
+    const response = await request(app).get("/openapi.json");
+    const { paths }: OpenApiDocument = response.body;
+    const mismatches: string[] = [];
+
+    for (const [path, pathItem] of Object.entries(paths)) {
+      for (const [method, operation] of Object.entries(pathItem)) {
+        const isPage = operation.tags.includes("Pages");
+        for (const [status, documentedResponse] of Object.entries(
+          operation.responses,
+        )) {
+          if (!/^2(?:\d{2}|XX)$/.test(status)) continue;
+
+          for (const contentType of Object.keys(
+            documentedResponse.content ?? {},
+          )) {
+            const mediaType = contentType.split(";")[0].trim().toLowerCase();
+            const isJson =
+              mediaType === "application/json" || mediaType.endsWith("+json");
+            if (isPage === isJson) {
+              mismatches.push(
+                `${method.toUpperCase()} ${path} ${status} ${contentType}`,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    expect(mismatches).toEqual([]);
   });
 
   it("publishes every public request, parameter, response, and error schema", async () => {
