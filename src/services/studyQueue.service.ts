@@ -1,7 +1,12 @@
 import * as z from "zod/v4";
-import prisma from "../lib/prisma.ts";
-import type { Requestor } from "../types/requestor.ts";
 import type { Prisma } from "../../generated/prisma/client.js";
+import {
+  countFirstReviewsForLocalDate,
+  getStudyQueueDueCards,
+  getStudyQueueNewCards,
+  hasStudyQueueCard,
+} from "../model/reviewModel.ts";
+import type { Requestor } from "../types/requestor.ts";
 import { BadRequestError } from "../utils/appError.ts";
 import type { StudyQueueQuery } from "../utils/reviewSchema.ts";
 import { loadDeck, visibleDeckScope } from "./deckAccess.service.ts";
@@ -24,34 +29,8 @@ function readCursor(encoded: string) {
   }
 }
 
-const prompt = {
-  id: true,
-  question: true,
-  deckId: true,
-  deck: { select: { name: true } },
-} satisfies Prisma.CardSelect;
-
 async function remainingNewCards(userId: string, timeZone: string, now: Date) {
-  // Bound the indexed scan, then compare local dates for exactness even when
-  // a daylight-saving transition repeats midnight.
-  const zone = new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions()
-    .timeZone;
-  const [{ used }] = await prisma.$queryRaw<{ used: number }[]>`
-    SELECT count(*)::int AS used
-    FROM "UserCardReview" review
-    WHERE review."userId" = ${userId}
-      AND review."reviewedAt" BETWEEN
-        (${now}::timestamptz AT TIME ZONE 'UTC') - interval '48 hours'
-        AND (${now}::timestamptz AT TIME ZONE 'UTC')
-      AND ((review."reviewedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${zone})::date
-        = (${now}::timestamptz AT TIME ZONE ${zone})::date
-      AND NOT EXISTS (
-        SELECT 1 FROM "UserCardReview" previous
-        WHERE previous."userId" = review."userId"
-          AND previous."cardId" = review."cardId"
-          AND previous."reviewedAt" < review."reviewedAt"
-      )
-  `;
+  const used = await countFirstReviewsForLocalDate(userId, timeZone, now);
   return Math.max(0, DAILY_NEW_CARDS - used);
 }
 
@@ -62,7 +41,9 @@ export async function listStudyQueue(
   if (deckId) await loadDeck(requestor, deckId, "read");
 
   const after = cursor ? readCursor(cursor) : undefined;
-  const scope = {
+
+  // Scope filters cards based on deck visibility, type, and archival status.
+  const scope: Prisma.CardWhereInput = {
     deckId,
     archivedAt: null,
     type: "basic",
@@ -86,22 +67,13 @@ export async function listStudyQueue(
   const due =
     after?.group === "new"
       ? []
-      : await prisma.userCardProgress.findMany({
-          where: {
-            userId: requestor.id,
-            card: scope,
-            nextReviewAt: { lte: now },
-            ...(after && {
-              OR: [
-                { nextReviewAt: { gt: new Date(after.at) } },
-                { nextReviewAt: new Date(after.at), cardId: { gt: after.id } },
-              ],
-            }),
-          },
-          orderBy: [{ nextReviewAt: "asc" }, { cardId: "asc" }],
-          take: limit + 1,
-          select: { nextReviewAt: true, card: { select: prompt } },
-        });
+      : await getStudyQueueDueCards(
+          requestor.id,
+          scope,
+          now,
+          limit + 1,
+          after && { at: new Date(after.at), cardId: after.id },
+        );
   const cards = due.map(({ nextReviewAt, card }) => ({
     card,
     group: "due",
@@ -113,24 +85,7 @@ export async function listStudyQueue(
     const fresh =
       remaining === 0
         ? []
-        : await prisma.card.findMany({
-            where: {
-              ...scope,
-              cardReviews: { none: { userId: requestor.id } },
-              userProgress: {
-                none: {
-                  userId: requestor.id,
-                  OR: [
-                    { nextReviewAt: { not: null } },
-                    { lastReviewedAt: { not: null } },
-                  ],
-                },
-              },
-            },
-            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-            take: remaining,
-            select: { ...prompt, createdAt: true },
-          });
+        : await getStudyQueueNewCards(requestor.id, scope, remaining);
     for (const { createdAt, ...card } of fresh) {
       const at = createdAt.toISOString();
       if (
@@ -148,14 +103,7 @@ export async function listStudyQueue(
       ...card,
       deckName: deck.name,
     })),
-    hasStudyMaterial:
-      cards.length > 0 ||
-      Boolean(
-        await prisma.card.findFirst({
-          where: scope,
-          select: { id: true },
-        }),
-      ),
+    hasStudyMaterial: cards.length > 0 || (await hasStudyQueueCard(scope)),
     nextCursor:
       cards.length > limit
         ? Buffer.from(

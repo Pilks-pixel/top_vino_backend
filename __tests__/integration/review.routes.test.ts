@@ -119,6 +119,47 @@ describe("GET /review/queue", () => {
     });
   });
 
+  it("uses each learner's own progress when studying a shared deck", async () => {
+    const owner = await createTestUser();
+    const deck = await createTestDeck(owner.id);
+    const ownerReviewed = await createTestCard(deck.id);
+    const viewerReviewed = await createTestCard(deck.id);
+    const future = new Date("2100-01-01T00:00:00Z");
+    await createTestProgress(owner.id, ownerReviewed.id, {
+      nextReviewAt: future,
+    });
+    await createTestProgress(testUser.id, viewerReviewed.id, {
+      nextReviewAt: future,
+    });
+
+    const queue = () =>
+      request(app)
+        .get("/review/queue")
+        .query({ deckId: deck.id, timeZone: "UTC" });
+
+    await queue().expect(403);
+    await createTestDeckCollaborator(deck.id, testUser.id);
+    const viewerQueue = await queue().expect(200);
+    expect(
+      viewerQueue.body.data.cards.map((card: { id: string }) => card.id),
+    ).toEqual([ownerReviewed.id]);
+
+    (
+      auth.api.getSession as unknown as ReturnType<typeof jest.fn>
+    ).mockResolvedValue({
+      user: {
+        id: owner.id,
+        email: owner.email,
+        subscriptionType: "FREE",
+      },
+      session: {},
+    });
+    const ownerQueue = await queue().expect(200);
+    expect(
+      ownerQueue.body.data.cards.map((card: { id: string }) => card.id),
+    ).toEqual([viewerReviewed.id]);
+  });
+
   it("paginates oldest Due Cards first with stable ties, then New Cards, omitting future and non-Basic cards", async () => {
     const deck = await createTestDeck(testUser.id);
     async function card(order: number, createdAt = "2024-01-02T00:00:00Z") {
@@ -184,6 +225,80 @@ describe("GET /review/queue", () => {
       if (pair[0] !== freshTie1) expect(cursor).toEqual(expect.any(String));
     }
     expect(cursor).toBeNull();
+  });
+
+  it("limits New Cards across all pages to the daily allowance", async () => {
+    const deck = await createTestDeck(testUser.id);
+    const cards = await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        testPrisma.card.create({
+          data: {
+            deckId: deck.id,
+            question: `Prompt ${index}`,
+            correctAnswer: "Answer",
+            createdAt: new Date(Date.UTC(2024, 0, 1, 0, 0, index)),
+          },
+        }),
+      ),
+    );
+
+    let cursor: string | undefined;
+    for (let pageIndex = 0; pageIndex < 4; pageIndex++) {
+      const { body } = await request(app)
+        .get("/review/queue")
+        .query({
+          deckId: deck.id,
+          timeZone: "UTC",
+          limit: 3,
+          ...(cursor && { cursor }),
+        })
+        .expect(200);
+      expect(body.data.cards.map((card: { id: string }) => card.id)).toEqual(
+        cards
+          .slice(pageIndex * 3, Math.min((pageIndex + 1) * 3, 10))
+          .map(card => card.id),
+      );
+      cursor = body.data.nextCursor;
+      if (pageIndex < 3) expect(cursor).toEqual(expect.any(String));
+    }
+    expect(cursor).toBeNull();
+  });
+
+  it("returns Due Cards after the daily New Card allowance is exhausted", async () => {
+    const now = jest
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.parse("2026-03-08T12:00:00Z"));
+    try {
+      const deck = await createTestDeck(testUser.id);
+      const reviewedDeck = await createTestDeck(testUser.id);
+      const due = await createTestCard(deck.id);
+      await createTestCard(deck.id);
+      await createTestProgress(testUser.id, due.id, {
+        nextReviewAt: new Date("2026-03-08T11:00:00Z"),
+      });
+      const reviewed = await Promise.all(
+        Array.from({ length: 10 }, () => createTestCard(reviewedDeck.id)),
+      );
+      await testPrisma.userCardReview.createMany({
+        data: reviewed.map(card => ({
+          userId: testUser.id,
+          cardId: card.id,
+          quality: 4,
+          reviewedAt: new Date("2026-03-08T11:30:00Z"),
+        })),
+      });
+
+      const { body } = await request(app)
+        .get("/review/queue")
+        .query({ deckId: deck.id, timeZone: "UTC" })
+        .expect(200);
+      expect(body.data.cards.map((card: { id: string }) => card.id)).toEqual([
+        due.id,
+      ]);
+      expect(body.data.nextCursor).toBeNull();
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it.each([
@@ -296,6 +411,17 @@ describe("GET /review/queue", () => {
     { timeZone: "UTC", cursor: "invalid-token" },
   ])("rejects an invalid queue request (%j)", async query => {
     await request(app).get("/review/queue").query(query).expect(400);
+  });
+
+  it("requires a signed-in learner", async () => {
+    (
+      auth.api.getSession as unknown as ReturnType<typeof jest.fn>
+    ).mockResolvedValueOnce(null);
+
+    await request(app)
+      .get("/review/queue")
+      .query({ timeZone: "UTC" })
+      .expect(401);
   });
 });
 
