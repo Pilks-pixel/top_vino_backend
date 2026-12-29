@@ -37,7 +37,7 @@ import {
   ForbiddenError,
 } from "../../src/utils/appError.ts";
 
-const mockCard: Card = {
+const mockCard: Omit<Card, "archivedAt"> = {
   id: "card-1",
   deckId: "deck-1",
   type: "basic",

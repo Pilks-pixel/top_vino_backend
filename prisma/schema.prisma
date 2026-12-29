@@ -57,6 +57,7 @@ model Deck {
   name           String
   topic          String?
   isPublic       Boolean   @default(false)
+  archivedAt     DateTime?
   lastReviewedAt DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -91,6 +92,7 @@ model Card {
   subtopic         String?
   sourceType       String? // e.g., 'manual', 'ai', 'upload'
   sourceMetadata   Json? // flexible metadata field
+  archivedAt       DateTime?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -145,6 +147,7 @@ model UserCardReview {
   card Card @relation(fields: [cardId], references: [id])
 
   @@unique([userId, cardId, reviewedAt])
+  @@index([userId, reviewedAt])
 }
 
 model Session {

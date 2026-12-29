@@ -9,9 +9,12 @@ for (const [key, value] of Object.entries({
   if (!database.searchParams.has(key)) database.searchParams.set(key, value);
 }
 
-const prisma = new PrismaClient({
+const options = {
   datasourceUrl: database.href,
-});
+  // Archive state is used by the queue but is not part of existing API responses.
+  omit: { deck: { archivedAt: true }, card: { archivedAt: true } } as const,
+};
+const prisma = new PrismaClient<typeof options>(options);
 
 export async function disconnectPrisma(): Promise<void> {
   await prisma.$disconnect();

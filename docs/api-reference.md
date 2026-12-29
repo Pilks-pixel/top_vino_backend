@@ -40,6 +40,24 @@ returns `{ "status": "ready" }` with 200 when PostgreSQL is reachable, or
 application request limits and do not disclose connection or configuration
 details.
 
+## Study queue
+
+`GET /review/queue` requires a session and the browser's IANA `timeZone`.
+Pass `deckId` to study one accessible Deck. Without it, the queue covers Decks
+the learner owns or has direct collaborator access to. It does not discover
+other Public Decks. The queue includes only active Basic Cards and returns
+prompts without answers. Due Cards come first, oldest due first. New Cards
+follow in creation order. Card IDs break ties in both groups.
+
+Pages default to 5 prompts; `limit` accepts 1 through 50. Pass the returned
+`nextCursor` with the same scope and timezone to fetch the next page. A null
+cursor means there is no next page. `hasStudyMaterial` can still be true when
+no prompts are eligible right now.
+
+The queue uses the learner's remaining allowance of 10 first Reviews across
+all Decks on the current local day. Fetching Deck details or queue pages
+does not record a Review or spend the allowance.
+
 ## Interactive requests are real and persistent
 
 Scalar's console sends real HTTP requests from your browser and includes

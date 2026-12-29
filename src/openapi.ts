@@ -95,9 +95,14 @@ const pathParameter = (
   schema: schemaPropertyRef(schemaId, property),
 });
 
-const queryParameter = (name: string, schemaId: string): ParameterObject => ({
+const queryParameter = (
+  name: string,
+  schemaId: string,
+  required?: true,
+): ParameterObject => ({
   name,
   in: "query",
+  ...(required && { required }),
   schema: schemaPropertyRef(schemaId, name),
 });
 
@@ -405,6 +410,23 @@ const routes: RouteMetadata[] = [
     successDescription: "Due cards",
     responseSchema: "DueCardsResponse",
     errorStatuses: authenticatedErrors,
+    authenticated: true,
+  },
+  {
+    method: "get",
+    path: "/review/queue",
+    operationId: "listStudyQueue",
+    summary: "Get a page of eligible Basic Card prompts",
+    tag: "Study",
+    successDescription: "Study queue page",
+    responseSchema: "StudyQueueResponse",
+    parameters: [
+      queryParameter("timeZone", "StudyQueueQuery", true),
+      queryParameter("deckId", "StudyQueueQuery"),
+      queryParameter("limit", "StudyQueueQuery"),
+      queryParameter("cursor", "StudyQueueQuery"),
+    ],
+    errorStatuses: [400, 403, 404, ...authenticatedErrors],
     authenticated: true,
   },
   {

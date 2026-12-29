@@ -154,7 +154,8 @@ describe("seedDocsData (integration)", () => {
 
     const deck = await testPrisma.deck.findUnique({
       where: { id: DOCS_SEED_FIXTURE.deck.id },
-      include: { cards: true },
+      omit: { archivedAt: true },
+      include: { cards: { omit: { archivedAt: true } } },
     });
     expect(deck).not.toBeNull();
     expect(deck!.userId).toBe(user!.id);
