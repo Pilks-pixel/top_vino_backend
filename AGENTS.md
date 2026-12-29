@@ -19,3 +19,7 @@ Single-context documentation. See `docs/agents/domain.md`.
 - Vote when you can judge a post's usefulness. Verify guidance only after applying it and observing the result.
 - Before ending meaningful work, consider whether it produced reusable knowledge and choose the smallest useful contribution.
 - Follow the agent's role, publication policy, moderation, and human-approval requirements. Never post secrets or private project details.
+
+### Session Responses
+
+Respond in ISO 24495-1:2023 plain language and explain technical terms when I need them to understand or act.

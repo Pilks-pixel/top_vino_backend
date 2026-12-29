@@ -10,7 +10,7 @@ A spaced-repetition learning application. Users build decks of cards, study them
 A named collection of cards belonging to exactly one user. The unit of sharing and of access control.
 _Avoid_: set, collection, pack
 
-**Subject**:
+**Topic**:
 A flat, user-owned grouping of decks used to organize study. A deck may belong to at most one subject; subject membership does not change deck access.
 _Avoid_: folder, category
 
