@@ -20,8 +20,13 @@ const { app } = await import("../setup/testApp.ts");
 const { cleanDb, disconnectDb, testPrisma } = await import(
   "../setup/testDb.ts"
 );
-const { createTestUser, createTestDeck, createTestCard, createTestProgress } =
-  await import("../setup/factories.ts");
+const {
+  createTestUser,
+  createTestDeck,
+  createTestCard,
+  createTestDeckCollaborator,
+  createTestProgress,
+} = await import("../setup/factories.ts");
 const { ReviewSubmitResponse, DueCardsResponse, ProgressResponse } =
   await import("../../src/utils/responseSchema.ts");
 
@@ -83,6 +88,35 @@ describe("GET /review/queue", () => {
     expect(
       (await queue()).body.data.cards.map((card: { id: string }) => card.id),
     ).toEqual([ownCard.id]);
+  });
+
+  it("counts a Deck shared with the learner as study material only after a Viewer grant", async () => {
+    const owner = await createTestUser();
+    const deck = await createTestDeck(owner.id);
+    const card = await createTestCard(deck.id);
+    const queue = () =>
+      request(app).get("/review/queue").query({ timeZone: "UTC" }).expect(200);
+
+    expect((await queue()).body.data).toEqual({
+      cards: [],
+      nextCursor: null,
+      hasStudyMaterial: false,
+    });
+
+    await createTestDeckCollaborator(deck.id, testUser.id);
+
+    expect((await queue()).body.data).toEqual({
+      cards: [
+        {
+          id: card.id,
+          deckId: deck.id,
+          deckName: deck.name,
+          question: card.question,
+        },
+      ],
+      nextCursor: null,
+      hasStudyMaterial: true,
+    });
   });
 
   it("paginates oldest Due Cards first with stable ties, then New Cards, omitting future and non-Basic cards", async () => {

@@ -69,7 +69,17 @@ export async function listStudyQueue(
     deck: {
       ...visibleDeckScope(requestor),
       archivedAt: null,
-      ...(deckId ? {} : { userId: requestor.id }),
+      // Default Study includes direct shares, not discovery of unrelated Public Decks.
+      ...(deckId
+        ? {}
+        : {
+            AND: {
+              OR: [
+                { userId: requestor.id },
+                { collaborators: { some: { userId: requestor.id } } },
+              ],
+            },
+          }),
     },
   };
   const now = new Date(Date.now());
