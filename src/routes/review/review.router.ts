@@ -2,6 +2,7 @@ import express from "express";
 import {
   httpSubmitReview,
   httpGetDueCards,
+  httpGetStudyQueue,
   httpGetProgress,
 } from "./review.controller.ts";
 import validationMiddleware from "../../middlewares/validationMiddleware.ts";
@@ -19,6 +20,7 @@ reviewRouter.post(
   httpSubmitReview,
 );
 reviewRouter.get("/due", httpGetDueCards);
+reviewRouter.get("/queue", httpGetStudyQueue);
 reviewRouter.get(
   "/progress/:cardId",
   validationMiddleware(CardIdParamsSchema, "params"),

@@ -1,6 +1,41 @@
 import * as z from "zod/v4";
 import { UserIdSchema } from "./userSchema.ts";
 
+export const StudyQueueQuerySchema = z
+  .object({
+    deckId: z.uuid().optional(),
+    cursor: z
+      .string()
+      .max(256)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .optional(),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(50)
+      .meta({ default: 5 })
+      .optional(),
+    timeZone: z
+      .string()
+      .max(100)
+      .refine(
+        timeZone => {
+          if (!/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(timeZone)) return false;
+          try {
+            new Intl.DateTimeFormat("en", { timeZone });
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        { message: "Use a valid IANA timezone, such as Europe/Rome." },
+      ),
+  })
+  .meta({ id: "StudyQueueQuery" });
+
+export type StudyQueueQuery = z.infer<typeof StudyQueueQuerySchema>;
+
 export const ReviewCreateSchema = z.object({
   userId: UserIdSchema,
   cardId: z.string().min(1, "cardId is required"),

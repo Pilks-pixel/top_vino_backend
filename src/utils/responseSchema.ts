@@ -152,6 +152,22 @@ export const ReviewSubmitResponse = SuccessEnvelope(ReviewSubmit).meta({
 export const DueCardsResponse = SuccessEnvelope(z.array(Card)).meta({
   id: "DueCardsResponse",
 });
+export const StudyQueueResponse = SuccessEnvelope(
+  z.strictObject({
+    cards: z
+      .array(
+        z.strictObject({
+          id: z.uuid(),
+          deckId: z.uuid(),
+          deckName: z.string(),
+          question: z.string(),
+        }),
+      )
+      .max(50),
+    nextCursor: z.string().nullable(),
+    hasStudyMaterial: z.boolean(),
+  }),
+).meta({ id: "StudyQueueResponse" });
 export const ProgressResponse = SuccessEnvelope(Progress).meta({
   id: "ProgressResponse",
 });

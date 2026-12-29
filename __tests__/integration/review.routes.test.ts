@@ -17,7 +17,9 @@ jest.unstable_mockModule("../../src/lib/auth.ts", () => ({
 const request = (await import("supertest")).default;
 const { auth } = await import("../../src/lib/auth.ts");
 const { app } = await import("../setup/testApp.ts");
-const { cleanDb, disconnectDb } = await import("../setup/testDb.ts");
+const { cleanDb, disconnectDb, testPrisma } = await import(
+  "../setup/testDb.ts"
+);
 const { createTestUser, createTestDeck, createTestCard, createTestProgress } =
   await import("../setup/factories.ts");
 const { ReviewSubmitResponse, DueCardsResponse, ProgressResponse } =
@@ -41,6 +43,227 @@ beforeEach(async () => {
 });
 
 afterAll(async () => disconnectDb());
+
+describe("GET /review/queue", () => {
+  it("only returns the selected deck's prompts and denies inaccessible private decks", async () => {
+    const own = await createTestDeck(testUser.id);
+    const other = await createTestUser();
+    const privateDeck = await createTestDeck(other.id);
+    const publicDeck = await createTestDeck(other.id, { isPublic: true });
+    const ownCard = await createTestCard(own.id, { question: "Own prompt" });
+    await createTestCard(privateDeck.id, { question: "Hidden prompt" });
+    const publicCard = await createTestCard(publicDeck.id);
+
+    const queue = (deckId?: string) =>
+      request(app)
+        .get("/review/queue")
+        .query({
+          timeZone: "Europe/Rome",
+          ...(deckId && { deckId }),
+        });
+
+    const selected = await queue(own.id);
+    expect(selected.status).toBe(200);
+    expect(selected.body.data).toEqual({
+      cards: [
+        {
+          id: ownCard.id,
+          deckId: own.id,
+          deckName: own.name,
+          question: "Own prompt",
+        },
+      ],
+      nextCursor: null,
+      hasStudyMaterial: true,
+    });
+    expect((await queue(privateDeck.id)).status).toBe(403);
+    expect((await queue(publicDeck.id)).body.data.cards[0].id).toBe(
+      publicCard.id,
+    );
+    expect(
+      (await queue()).body.data.cards.map((card: { id: string }) => card.id),
+    ).toEqual([ownCard.id]);
+  });
+
+  it("paginates oldest Due Cards first with stable ties, then New Cards, omitting future and non-Basic cards", async () => {
+    const deck = await createTestDeck(testUser.id);
+    async function card(order: number, createdAt = "2024-01-02T00:00:00Z") {
+      return testPrisma.card.create({
+        data: {
+          id: `c36db148-a1f9-4bfc-b252-${String(order).padStart(12, "0")}`,
+          deckId: deck.id,
+          question: `Prompt ${order}`,
+          correctAnswer: "Answer",
+          createdAt: new Date(createdAt),
+        },
+      });
+    }
+
+    const [
+      laterTie,
+      earliest,
+      earlierTie,
+      freshTie2,
+      freshTie1,
+      firstFresh,
+      future,
+    ] = await Promise.all([
+      card(3),
+      card(5),
+      card(2),
+      card(9),
+      card(8),
+      card(10, "2024-01-01T00:00:00Z"),
+      card(1),
+    ]);
+    await createTestCard(deck.id, { type: "cloze" });
+    for (const [due, date] of [
+      [laterTie, "2024-01-02T00:00:00Z"],
+      [earlierTie, "2024-01-02T00:00:00Z"],
+      [earliest, "2024-01-01T00:00:00Z"],
+      [future, "2100-01-01T00:00:00Z"],
+    ] as const) {
+      await createTestProgress(testUser.id, due.id, {
+        nextReviewAt: new Date(date),
+      });
+    }
+
+    let cursor: string | undefined;
+    for (const pair of [
+      [earliest, earlierTie],
+      [laterTie, firstFresh],
+      [freshTie1, freshTie2],
+    ]) {
+      const page = await request(app)
+        .get("/review/queue")
+        .query({
+          deckId: deck.id,
+          timeZone: "UTC",
+          limit: 2,
+          ...(cursor && { cursor }),
+        });
+      expect(page.status).toBe(200);
+      expect(
+        page.body.data.cards.map((entry: { id: string }) => entry.id),
+      ).toEqual(pair.map(entry => entry.id));
+      cursor = page.body.data.nextCursor;
+      if (pair[0] !== freshTie1) expect(cursor).toEqual(expect.any(String));
+    }
+    expect(cursor).toBeNull();
+  });
+
+  it.each([
+    {
+      timeZone: "America/Los_Angeles",
+      nowAt: "2026-03-08T09:30:00Z",
+      boundaryReview: "2026-03-08T07:59:59Z",
+      todayReview: "2026-03-08T08:00:00Z",
+      remaining: 1,
+    },
+    {
+      timeZone: "America/Havana",
+      nowAt: "2026-11-01T07:30:00Z",
+      boundaryReview: "2026-11-01T04:30:00Z",
+      todayReview: "2026-11-01T05:30:00Z",
+      remaining: 0,
+    },
+  ])(
+    "counts first Reviews across decks without spending allowance on reads ($timeZone)",
+    async ({ timeZone, nowAt, boundaryReview, todayReview, remaining }) => {
+      const now = jest.spyOn(Date, "now").mockReturnValue(Date.parse(nowAt));
+      try {
+        const deck = await createTestDeck(testUser.id);
+        const alreadyStudiedDeck = await createTestDeck(testUser.id);
+        await Promise.all([createTestCard(deck.id), createTestCard(deck.id)]);
+
+        for (let index = 0; index < 11; index++) {
+          const card = await createTestCard(alreadyStudiedDeck.id);
+          const midnightBoundary = index === 9;
+          const repeat = index === 10;
+          if (repeat) {
+            await testPrisma.userCardReview.create({
+              data: {
+                userId: testUser.id,
+                cardId: card.id,
+                quality: 4,
+                reviewedAt: new Date("2026-03-06T09:00:00Z"),
+              },
+            });
+          }
+          await testPrisma.userCardReview.create({
+            data: {
+              userId: testUser.id,
+              cardId: card.id,
+              quality: 0,
+              reviewedAt: new Date(
+                midnightBoundary ? boundaryReview : todayReview,
+              ),
+            },
+          });
+        }
+
+        const queue = (timeZone: string) =>
+          request(app)
+            .get("/review/queue")
+            .query({ deckId: deck.id, timeZone, limit: 1 });
+        expect((await queue("UTC")).body.data).toEqual({
+          cards: [],
+          nextCursor: null,
+          hasStudyMaterial: true,
+        });
+        const firstLook = await queue(timeZone);
+        expect(firstLook.status).toBe(200);
+        expect(firstLook.body.data.cards).toHaveLength(remaining);
+        expect(firstLook.body.data.nextCursor).toBeNull();
+        await request(app).get(`/deck/${deck.id}`).expect(200);
+        expect((await queue(timeZone)).body).toEqual(firstLook.body);
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
+  it("omits archived cards and cards in archived decks from study material", async () => {
+    const activeDeck = await createTestDeck(testUser.id);
+    const archivedDeck = await createTestDeck(testUser.id);
+    const archivedCard = await createTestCard(activeDeck.id);
+    await createTestCard(archivedDeck.id);
+    await createTestProgress(testUser.id, archivedCard.id);
+    await testPrisma.card.update({
+      where: { id: archivedCard.id },
+      data: { archivedAt: new Date() },
+    });
+    await testPrisma.deck.update({
+      where: { id: archivedDeck.id },
+      data: { archivedAt: new Date() },
+    });
+
+    for (const deckId of [undefined, activeDeck.id, archivedDeck.id]) {
+      const { body } = await request(app)
+        .get("/review/queue")
+        .query({
+          timeZone: "UTC",
+          ...(deckId && { deckId }),
+        })
+        .expect(200);
+      expect(body.data).toEqual({
+        cards: [],
+        nextCursor: null,
+        hasStudyMaterial: false,
+      });
+    }
+  });
+
+  it.each([
+    {},
+    { timeZone: "Mars/Olympus" },
+    { timeZone: "+01:00" },
+    { timeZone: "UTC", limit: 51 },
+    { timeZone: "UTC", cursor: "invalid-token" },
+  ])("rejects an invalid queue request (%j)", async query => {
+    await request(app).get("/review/queue").query(query).expect(400);
+  });
+});
 
 // ─── POST /review ─────────────────────────────────────────────────────────────
 
