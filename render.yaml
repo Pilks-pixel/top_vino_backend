@@ -19,7 +19,7 @@ services:
       - key: BETTER_AUTH_URL
         value: https://top-vino-sandbox.onrender.com
       - key: FRONTEND_URL
-        value: https://top-vino-smoke-gwv7p7uba-pilkspixels-projects.vercel.app/
+        value: https://top-vino-smoke.vercel.app
       - key: TRUST_PROXY
         value: "false"
       - key: LOG_LEVEL
